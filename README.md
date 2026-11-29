@@ -24,7 +24,7 @@ In a release, also name both in your `.app.src`, or the release boots without th
 
 Requires OTP 27 or newer, and Cowboy 2.13 or newer.
 
-No API key needed to start. Without one, a lookup is on Unlimited, the free plan, which answers VPN, Tor and relay detection with no daily or monthly cap. A paid plan's key adds `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address: create one in the [console](https://app.vpndetection.io). A free account tries every field.
+Lookups need no API key to try: the free plan answers each address's first lookups of the day without one, with VPN, Tor and relay detection. A free API key answers your organization's first lookups each day with every field, and the basics with no cap. The Data plan answers every field on every lookup, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address: create a key in the [console](https://app.vpndetection.io).
 
 Build the core once, at startup, and name this module in the chain:
 
@@ -113,7 +113,7 @@ case vpndetection_cowboy:lookup(Req) of
 end
 ```
 
-Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. The verdict needs every field (a paid plan, or the trial): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A keyless app is answered no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
+Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. The verdict needs every field (a paid plan, or a free key's full answers): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A keyless app is answered no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
 
 ## Where the client address comes from
 
@@ -186,7 +186,9 @@ Beyond a few million distinct visitors a day, stop calling the API per request: 
 
 ## Absent is not false
 
-Unlimited, with a key or without one, leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A key your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no".
+A lookup with no key, or with a free key past its organization's full answers for the day, leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A key your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no".
+
+A free key's answer past its organization's full answers for the day also has no `is_vpn`, and `trial_expired` is true: the result reads `false` there, which means "not in this answer", never "not a VPN". A block condition on `is_vpn` never matches such an answer, and the middleware reports it as a missing member, as `on_missing_field` says.
 
 ```erlang
 maps:get(is_hosting, Result, false)        % when you only want the flag
