@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 2.2.8 - 2026-11-29
+
+### Features
+
+- Require vpndetection 3.23.0: a free key's answer without is_vpn reads ([`66356b7`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/66356b73f0ceb237427fb192b8fed0321dd63dcc))
+
 ## 2.2.7 - 2026-11-28
 
 ### Fixes
