@@ -16,7 +16,7 @@
 %% Cowboy calls init/2 on the handler MODULE, and both the app under test and
 %% the stub API are handlers, so one callback serves both and the route's own
 %% state says which.
--export([init/2]).
+-export([init/2, log/2]).
 
 -define(PUBLIC_IP, <<"45.83.91.1">>).
 -define(GOOGLEBOT, <<"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)">>).
@@ -60,6 +60,68 @@ assert_condition(#{<<"condition">> := Condition, <<"expect">> := Expect, <<"why"
     stop(Api).
 
 %%% ------------------------------------------------- what only Cowboy can show
+
+%% A capped lookup is a failed one: the visitor is let through with no answer
+%% attached and the handler sees the quota_exceeded error, `fail_closed' refuses
+%% the request, no condition is evaluated, and the failure is logged at error level
+%% naming quota_exceeded, once however many visitors are capped. Through 2.2.8 the
+%% basics were attached as an answer and nothing was logged.
+a_capped_lookup_lets_the_visitor_through_and_fail_closed_refuses_it_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        #{<<"body">> := Capped, <<"condition">> := Condition, <<"expect">> := Expect} = corpus(<<"capped">>),
+        Api = api(Capped),
+        Handler = log_to_self(),
+        Open = app(#{base_url => base_url(Api), retries => 0, ip_selector => fun(_) -> ?PUBLIC_IP end,
+                     block_condition => Condition}),
+
+        Visits = [get(Open, "/", []) || _ <- lists:seq(1, 4)],
+
+        [begin
+             ?assertEqual(maps:get(<<"passes">>, maps:get(<<"failOpen">>, Expect)), Status =:= 200),
+             ?assertEqual(maps:get(<<"attached">>, maps:get(<<"failOpen">>, Expect)),
+                          maps:get(<<"is_vpn">>, Body) =/= null),
+             ?assertEqual(true, maps:get(<<"attached">>, Body)),
+             ?assertEqual(<<"quota_exceeded">>, maps:get(<<"error">>, Body))
+         end || {Status, Body} <- Visits],
+        %% Four capped visitors, one log line, at the level and naming what the corpus says.
+        #{<<"level">> := Level, <<"names">> := Names} = maps:get(<<"log">>, Expect),
+        [{Logged, Line}] = logged(),
+        ?assertEqual(binary_to_atom(Level), Logged),
+        ?assertNotEqual(nomatch, binary:match(Line, Names)),
+
+        Closed = app(#{base_url => base_url(Api), retries => 0, ip_selector => fun(_) -> ?PUBLIC_IP end,
+                       block_condition => Condition, fail_closed => true}),
+        {ClosedStatus, _} = get(Closed, "/", []),
+        ?assertEqual(not maps:get(<<"passes">>, maps:get(<<"failClosed">>, Expect)), ClosedStatus =:= 403),
+        ?assertEqual(403, ClosedStatus),
+        ?assertMatch([{error, _}], logged()),
+        logger:remove_handler(Handler),
+        stop(Open),
+        stop(Closed),
+        stop(Api)
+    end}.
+
+log_to_self() ->
+    Id = list_to_atom("vpndetection_capped_" ++ integer_to_list(erlang:unique_integer([positive]))),
+    ok = logger:add_handler(Id, ?MODULE, #{level => all, config => #{pid => self()}}),
+    Id.
+
+%% The logger handler: each event goes to the test process.
+log(#{level := Level, msg := Msg}, #{config := #{pid := Pid}}) ->
+    Line = case Msg of
+        {string, Text} -> iolist_to_binary(Text);
+        {Format, Args} when is_list(Format) -> iolist_to_binary(io_lib:format(Format, Args));
+        {report, Report} -> iolist_to_binary(io_lib:format("~p", [Report]))
+    end,
+    Pid ! {logged, Level, Line},
+    ok.
+
+logged() ->
+    receive
+        {logged, Level, Line} -> [{Level, Line} | logged()]
+    after 200 ->
+        []
+    end.
 
 enriches_the_request_and_leaves_the_decision_to_the_handler_test_() ->
     {setup, fun start_apps/0, fun stop_apps/1, fun() ->
@@ -579,14 +641,13 @@ seen(Pid) ->
     end.
 
 %% What the handler echoes of the answer a corpus case let through. An answer
-%% without `is_vpn' (a free key past its organization's full answers for the day)
-%% reads it `false', the type's value: the handler still gets the answer, never an
-%% error.
+%% without `is_vpn' has none in the result, which the handler echoes as null: the
+%% handler still gets the answer, never an error.
 attached(#{<<"bogon">> := _}, Ip) ->
     #{<<"attached">> => true, <<"ip">> => Ip, <<"is_bogon">> => true, <<"is_vpn">> => false,
       <<"error">> => null};
 attached(#{<<"body">> := Body}, Ip) ->
-    #{<<"attached">> => true, <<"ip">> => Ip, <<"is_vpn">> => maps:get(<<"is_vpn">>, Body, false),
+    #{<<"attached">> => true, <<"ip">> => Ip, <<"is_vpn">> => maps:get(<<"is_vpn">>, Body, null),
       <<"error">> => null}.
 
 fixture(#{<<"bogon">> := Ip}) ->

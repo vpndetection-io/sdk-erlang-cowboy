@@ -13,7 +13,7 @@ Elixir's `Plug.Cowboy` runs the same middleware chain, so this works there too t
 ## Getting Started
 
 ```erlang
-{deps, [{vpndetection_cowboy, "~> 2.2"}]}.
+{deps, [{vpndetection_cowboy, "~> 3.0"}]}.
 ```
 
 In a release, also name both in your `.app.src`, or the release boots without them and the first request fails with `undef`:
@@ -24,7 +24,7 @@ In a release, also name both in your `.app.src`, or the release boots without th
 
 Requires OTP 27 or newer, and Cowboy 2.13 or newer.
 
-Lookups need no API key to try: the free plan answers each address's first lookups of the day without one, with VPN, Tor and relay detection. A free API key answers your organization's first lookups each day with every field, and the basics with no cap. The Data plan answers every field on every lookup, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address: create a key in the [console](https://app.vpndetection.io).
+Lookups need no API key to try: the free plan answers each address's first lookups of the day without one, with VPN, Tor and relay detection. A free API key answers your organization's first lookups each day with every field. The Data plan answers every field on every lookup, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address: create a key in the [console](https://app.vpndetection.io).
 
 Build the core once, at startup, and name this module in the chain:
 
@@ -170,6 +170,10 @@ end
 
 Set `fail_closed => true` to block instead. Private addresses are answered locally and never fail, so this will not lock you out in development.
 
+### A capped lookup is a failed one
+
+A key past its organization's allowance (a free key's full lookups for the UTC day, a paid key's quota with overage off, or its overage cap) is answered with only the basics and `cap_reached` true, which the `vpndetection` library raises as `quota_exceeded`. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded` (its `result`, the basics, is not carried), no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. The failure is logged at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it. Raise the quota or overage cap in Billing, or wait for the day to roll over, to have answers again.
+
 ## Cost and latency
 
 Answers are cached per core for an hour, so a returning visitor costs nothing, and private addresses never leave the process. A cache miss is one request to our API, bounded at 2500 ms by default and not retried: on a request path, failing open fast beats holding a visitor while we retry. Both are adjustable, and so is the cache, through a client you build yourself and pass as `client`.
@@ -186,9 +190,7 @@ Beyond a few million distinct visitors a day, stop calling the API per request: 
 
 ## Absent is not false
 
-A lookup with no key, or with a free key past its organization's full answers for the day, leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A key your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no".
-
-A free key's answer past its organization's full answers for the day also has no `is_vpn`, and `trial_expired` is true: the result reads `false` there, which means "not in this answer", never "not a VPN". A block condition on `is_vpn` never matches such an answer, and the middleware reports it as a missing member, as `on_missing_field` says.
+A lookup with no key leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A key your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
 
 ```erlang
 maps:get(is_hosting, Result, false)        % when you only want the flag
