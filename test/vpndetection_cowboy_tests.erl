@@ -578,12 +578,15 @@ seen(Pid) ->
     after 5000 -> erlang:error(timeout)
     end.
 
-%% What the handler echoes of the answer a corpus case let through.
+%% What the handler echoes of the answer a corpus case let through. An answer
+%% without `is_vpn' (a free key past its organization's full answers for the day)
+%% reads it `false', the type's value: the handler still gets the answer, never an
+%% error.
 attached(#{<<"bogon">> := _}, Ip) ->
     #{<<"attached">> => true, <<"ip">> => Ip, <<"is_bogon">> => true, <<"is_vpn">> => false,
       <<"error">> => null};
 attached(#{<<"body">> := Body}, Ip) ->
-    #{<<"attached">> => true, <<"ip">> => Ip, <<"is_vpn">> => maps:get(<<"is_vpn">>, Body, null),
+    #{<<"attached">> => true, <<"ip">> => Ip, <<"is_vpn">> => maps:get(<<"is_vpn">>, Body, false),
       <<"error">> => null}.
 
 fixture(#{<<"bogon">> := Ip}) ->
