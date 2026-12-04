@@ -24,7 +24,7 @@ In a release, also name both in your `.app.src`, or the release boots without th
 
 Requires OTP 27 or newer, and Cowboy 2.13 or newer.
 
-Lookups need no API key to try: the free plan answers each address's first lookups of the day without one, with VPN, Tor and relay detection. A free API key answers your organization's first lookups each day with every field. The Data plan answers every field on every lookup, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address: create a key in the [console](https://app.vpndetection.io).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io). A free key answers the core answer on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). The Data plan answers every field, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address.
 
 Build the core once, at startup, and name this module in the chain:
 
@@ -113,7 +113,7 @@ case vpndetection_cowboy:lookup(Req) of
 end
 ```
 
-Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. The verdict needs every field (a paid plan, or a free key's full answers): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A keyless app is answered no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
+Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. The verdict needs every field (the Data plan): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A free key's answer carries no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
 
 ## Where the client address comes from
 
@@ -170,9 +170,9 @@ end
 
 Set `fail_closed => true` to block instead. Private addresses are answered locally and never fail, so this will not lock you out in development.
 
-### A capped lookup is a failed one
+### A spent quota is a failed lookup
 
-A key past its organization's allowance (a free key's full lookups for the UTC day, a paid key's quota with overage off, or its overage cap) is answered with only the basics and `cap_reached` true, which the `vpndetection` library raises as `quota_exceeded`. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded` (its `result`, the basics, is not carried), no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. The failure is logged at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it. Raise the quota or overage cap in Billing, or wait for the day to roll over, to have answers again.
+A key past its organization's quota is refused with a 429, which the `vpndetection` library raises as `quota_exceeded` and never retries: it lasts until the quota resets. A paid key with overage off, or past its overage cap, is refused the same way. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded`, no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. If an answer ever carries `cap_reached` true, the library raises it as `quota_exceeded` too, and the middleware logs it at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it (its `result` is not carried). Wait for the quota to reset, or raise the quota or overage cap in Billing, to have answers again.
 
 ## Cost and latency
 
@@ -190,14 +190,14 @@ Beyond a few million distinct visitors a day, stop calling the API per request: 
 
 ## Absent is not false
 
-A lookup with no key leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A key your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
+A free key's answer leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A member your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either, and a missing `is_vpn` is unknown, never clean. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
 
 ```erlang
 maps:get(is_hosting, Result, false)        % when you only want the flag
 maps:get(is_hosting, Result, undefined)    % when the difference matters
 ```
 
-A `block_condition` naming a member your plan does not serve can never match, so the middleware warns once instead of failing silently. Set `on_missing_field => error` to make it an error, which this middleware answers with a `500`. A condition on `is_bot` or `asn.type` without a key is reported missing, by that path, and never matched.
+A `block_condition` naming a member your plan does not serve can never match, so the middleware warns once instead of failing silently. Set `on_missing_field => error` to make it an error, which this middleware answers with a `500`. A condition on `is_bot` or `asn.type` against a free key's answer is reported missing, by that path, and never matched.
 
 ## Other Libraries
 
