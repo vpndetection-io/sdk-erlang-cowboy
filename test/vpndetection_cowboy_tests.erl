@@ -101,6 +101,68 @@ a_capped_lookup_lets_the_visitor_through_and_fail_closed_refuses_it_test_() ->
         stop(Api)
     end}.
 
+%% A key past its quota is refused with a 429 quota_exceeded, with no Retry-After and no
+%% answer, and the visitor is treated as a capped one is: let through with nothing attached
+%% and the handler seeing the error, refused under `fail_closed', and logged once however
+%% many visitors there are. Through 3.0.0 only a capped answer, which no API sends now,
+%% was logged, so a site whose key ran out saw nothing.
+a_spent_quota_lets_the_visitor_through_and_fail_closed_refuses_it_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        #{<<"status">> := Status, <<"headers">> := Headers, <<"body">> := Body, <<"condition">> := Condition,
+          <<"expect">> := Expect} = corpus(<<"quotaSpent">>),
+        ?assertEqual(429, Status),
+        ?assertEqual(#{}, Headers),
+        Api = api(Body, Status),
+        Handler = log_to_self(),
+        Open = app(#{base_url => base_url(Api), retries => 0, ip_selector => fun(_) -> ?PUBLIC_IP end,
+                     block_condition => Condition}),
+
+        Visits = [get(Open, "/", []) || _ <- lists:seq(1, 4)],
+
+        [begin
+             ?assertEqual(maps:get(<<"passes">>, maps:get(<<"failOpen">>, Expect)), VisitStatus =:= 200),
+             ?assertEqual(maps:get(<<"attached">>, maps:get(<<"failOpen">>, Expect)),
+                          maps:get(<<"is_vpn">>, Visit) =/= null),
+             ?assertEqual(true, maps:get(<<"attached">>, Visit)),
+             ?assertEqual(<<"quota_exceeded">>, maps:get(<<"error">>, Visit))
+         end || {VisitStatus, Visit} <- Visits],
+        %% Four visitors, one log line, at the level and naming what the corpus says.
+        #{<<"level">> := Level, <<"names">> := Names} = maps:get(<<"log">>, Expect),
+        [{Logged, Line}] = logged(),
+        ?assertEqual(binary_to_atom(Level), Logged),
+        ?assertNotEqual(nomatch, binary:match(Line, Names)),
+
+        Closed = app(#{base_url => base_url(Api), retries => 0, ip_selector => fun(_) -> ?PUBLIC_IP end,
+                       block_condition => Condition, fail_closed => true}),
+        {ClosedStatus, _} = get(Closed, "/", []),
+        ?assertEqual(not maps:get(<<"passes">>, maps:get(<<"failClosed">>, Expect)), ClosedStatus =:= 403),
+        ?assertEqual(403, ClosedStatus),
+        ?assertMatch([{error, _}], logged()),
+        logger:remove_handler(Handler),
+        stop(Open),
+        stop(Closed),
+        stop(Api)
+    end}.
+
+%% A failure that is no spent quota never writes the line: a server error and a refused key
+%% fail open as before, and say nothing here.
+a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Handler = log_to_self(),
+        [begin
+             Api = api(#{<<"error">> => <<"quota_exceeded">>}, Status),
+             App = app(#{base_url => base_url(Api), retries => 0, ip_selector => fun(_) -> ?PUBLIC_IP end,
+                         block_condition => #{is_vpn => true}}),
+             Visits = [get(App, "/", []) || _ <- lists:seq(1, 3)],
+             [?assertEqual({200, Kind}, {VisitStatus, maps:get(<<"error">>, Visit)})
+              || {VisitStatus, Visit} <- Visits],
+             stop(App),
+             stop(Api)
+         end || {Status, Kind} <- [{500, <<"server_error">>}, {401, <<"unauthorized">>}]],
+        ?assertEqual([], logged()),
+        logger:remove_handler(Handler)
+    end}.
+
 log_to_self() ->
     Id = list_to_atom("vpndetection_capped_" ++ integer_to_list(erlang:unique_integer([positive]))),
     ok = logger:add_handler(Id, ?MODULE, #{level => all, config => #{pid => self()}}),
