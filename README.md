@@ -74,6 +74,9 @@ A condition is written in the shape of a result, keyed by the same names the API
 %% any of these
 #{vpn => #{confidence => [<<"high">>, <<"medium">>]}}
 
+%% an ISP proxy: a proxy server in a datacenter, on address space an internet service provider registers or announces
+#{is_ispproxy => true, ispproxy => #{confidence => <<"high">>}}
+
 %% a list is OR
 [#{is_tor => true}, #{is_resproxy => true}]
 ```
@@ -172,7 +175,7 @@ Set `fail_closed => true` to block instead. Private addresses are answered local
 
 ### A spent quota is a failed lookup
 
-A key past its organization's quota is refused with a 429, which the `vpndetection` library raises as `quota_exceeded` and never retries: it lasts until the quota resets. A paid key with overage off, or past its overage cap, is refused the same way. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded`, no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. If an answer ever carries `cap_reached` true, the library raises it as `quota_exceeded` too, and the middleware logs it at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it (its `result` is not carried). Wait for the quota to reset, or raise the quota or overage cap in Billing, to have answers again.
+A key past its organization's quota is refused with a 429, which the `vpndetection` library raises as `quota_exceeded` and never retries: it lasts until the quota resets. A paid key with overage off, or past its overage cap, is refused the same way. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded`, no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. The middleware logs it at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it. If an answer ever carries `cap_reached` true, the library raises it as `quota_exceeded` too, and it is logged the same way (its `result` is not carried). Wait for the quota to reset, or raise the quota or overage cap in Billing, to have answers again.
 
 ## Cost and latency
 
@@ -190,7 +193,7 @@ Beyond a few million distinct visitors a day, stop calling the API per request: 
 
 ## Absent is not false
 
-A free key's answer leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the four proxy flags and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A member your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either, and a missing `is_vpn` is unknown, never clean. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
+A free key's answer leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the five proxy flags (`is_ispproxy`, with its `ispproxy` detail, among them) and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A member your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either, and a missing `is_vpn` is unknown, never clean. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
 
 ```erlang
 maps:get(is_hosting, Result, false)        % when you only want the flag
