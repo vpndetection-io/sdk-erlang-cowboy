@@ -274,6 +274,36 @@ the_proxy_protocol_source_is_read_from_a_trusted_balancer_test_() ->
         stop(Api)
     end}.
 
+%% A header sent on two lines is one list (RFC 9110 section 5.3): the visitor's own line first and
+%% the proxy's second must reach the selector as both, so depth 1 picks the PROXY's entry. Cowboy
+%% joins the lines itself, with a comma and a space, as it reads the request (cowboy_http), so the
+%% selector's view of the header is already the one list. Sent by hand, since httpc folds
+%% duplicates into one line itself.
+a_repeated_x_forwarded_for_is_one_list_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = api(#{<<"is_vpn">> => true}),
+        Lines = ["X-Forwarded-For: 66.66.66.66", "X-Forwarded-For: 45.83.91.1"],
+
+        Depth1 = app(#{base_url => base_url(Api), ip_selector => vpndetection_selectors:xff(1)}),
+        {200, Proxy} = lines_get(Depth1, Lines),
+        ?assertEqual(?PUBLIC_IP, maps:get(<<"ip">>, Proxy)),
+        ?assertEqual([?PUBLIC_IP], asked(Api)),
+        stop(Depth1),
+
+        %% In the order they arrived: the left-most entry is the first line's.
+        Depth0 = app(#{base_url => base_url(Api), ip_selector => vpndetection_selectors:xff(0)}),
+        {200, Visitor} = lines_get(Depth0, Lines),
+        ?assertEqual(<<"66.66.66.66">>, maps:get(<<"ip">>, Visitor)),
+        stop(Depth0),
+
+        %% The same chain on one line is the same answer.
+        One = app(#{base_url => base_url(Api), ip_selector => vpndetection_selectors:xff(1)}),
+        {200, Single} = lines_get(One, ["X-Forwarded-For: 66.66.66.66, 45.83.91.1"]),
+        ?assertEqual(?PUBLIC_IP, maps:get(<<"ip">>, Single)),
+        stop(One),
+        stop(Api)
+    end}.
+
 depth_counts_trusted_hops_from_the_right_test_() ->
     {setup, fun start_apps/0, fun stop_apps/1, fun() ->
         Api = api(#{<<"is_vpn">> => true}),
@@ -546,6 +576,16 @@ proxy_header(Version, Source) ->
 proxied_get({_Name, Port}, Header) ->
     {ok, Socket} = gen_tcp:connect("127.0.0.1", Port, [binary, {active, false}]),
     ok = gen_tcp:send(Socket, [Header, <<"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n">>]),
+    Reply = read_all(Socket, <<>>),
+    [<<"HTTP/1.1 ", Code:3/binary, _/binary>> = _Head, Body] = binary:split(Reply, <<"\r\n\r\n">>),
+    {binary_to_integer(Code), json:decode(Body)}.
+
+%% A GET with exactly these header lines, each its own line, which httpc never sends.
+lines_get({_Name, Port}, Lines) ->
+    {ok, Socket} = gen_tcp:connect("127.0.0.1", Port, [binary, {active, false}]),
+    ok = gen_tcp:send(Socket, ["GET / HTTP/1.1\r\nhost: localhost\r\n",
+                               [[Line, "\r\n"] || Line <- Lines],
+                               "connection: close\r\n\r\n"]),
     Reply = read_all(Socket, <<>>),
     [<<"HTTP/1.1 ", Code:3/binary, _/binary>> = _Head, Body] = binary:split(Reply, <<"\r\n\r\n">>),
     {binary_to_integer(Code), json:decode(Body)}.
