@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.2 - 2026-12-08
+
+### Features
+
+- Require vpndetection 4.2: warn of an option it does not read, naming the nearest one ([`d0ed386`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/d0ed3865d629b78a4e0992d19cd2272b2f6c6859))
+
 ## 3.0.1 - 2026-12-05
 
 ### Features
