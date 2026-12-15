@@ -24,7 +24,7 @@ In a release, also name both in your `.app.src`, or the release boots without th
 
 Requires OTP 27 or newer, and Cowboy 2.13 or newer.
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io). A free key answers the core answer on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). The Data plan answers every field, adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address.
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io). A free key answers the core answer on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)), adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address. A field your plan does not answer is absent from the answer.
 
 Build the core once, at startup, and name this module in the chain:
 
@@ -116,7 +116,7 @@ case vpndetection_cowboy:lookup(Req) of
 end
 ```
 
-Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. The verdict needs every field (the Data plan): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A free key's answer carries no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
+Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. Not every plan answers the verdict ([pricing](https://vpndetection.io/pricing)): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A free key's answer carries no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
 
 ## Where the client address comes from
 
