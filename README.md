@@ -24,7 +24,7 @@ In a release, also name both in your `.app.src`, or the release boots without th
 
 Requires OTP 27 or newer, and Cowboy 2.13 or newer.
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io). A free key answers the core answer on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)), adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address. A field your plan does not answer is absent from the answer.
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io). A free key returns the core fields on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)), adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address. A field your plan does not answer is absent from the answer.
 
 Build the core once, at startup, and name this module in the chain:
 
