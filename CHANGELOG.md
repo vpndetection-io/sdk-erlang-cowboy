@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.3 - 2026-12-17
+
+### Features
+
+- Require vpndetection 4.3: refuse a bound with no number for a limit, and an ip_selector that cannot be called ([`608a9fc`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/608a9fc2b3920d3b4dd493f5f02fe761616812ef))
+
+### Fixes
+
+- Middleware: refuse a skip or an on_blocked that cannot be called ([`b445b88`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/b445b88c78720796205eaf0aca77080060cb7324))
+
 ## 3.0.2 - 2026-12-08
 
 ### Features
