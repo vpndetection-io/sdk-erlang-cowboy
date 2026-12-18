@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.4 - 2026-12-18
+
+### Fixes
+
+- Require vpndetection 4.3.1: an unset timeout_ms or retries is the default, a misspelled bound operator warns ([`d30e0fb`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/d30e0fb75cb00d0aa9865f0bcce13e1d1c11ba0f))
+
 ## 3.0.3 - 2026-12-17
 
 ### Features
