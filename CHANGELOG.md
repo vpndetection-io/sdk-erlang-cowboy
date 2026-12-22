@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.5 - 2026-12-22
+
+### Fixes
+
+- Require vpndetection 4.3.2: a zoned private address stays local, one warning ([`79e82cc`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/79e82cc8259c66cbd7c68bcc52e757048079ab07))
+
 ## 3.0.4 - 2026-12-18
 
 ### Fixes
