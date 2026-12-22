@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.6 - 2026-12-22
+
+### Fixes
+
+- Require vpndetection 4.3.3: a lookup never waits for another visitor's, and any header byte is served ([`99e6bba`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/99e6bbaf10bec37c342a7bde8d8f48088bd93d88))
+- A chain with no core in the protocol env says so once ([`0f6c9b3`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/0f6c9b336c4c4411c0791739eb8f3403f537be8f))
+
 ## 3.0.5 - 2026-12-22
 
 ### Fixes
