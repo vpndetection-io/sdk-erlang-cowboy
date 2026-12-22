@@ -301,6 +301,28 @@ a_header_selector_reads_the_edge_that_writes_it_test_() ->
         stop(Api)
     end}.
 
+%% A visitor who writes the header the selector trusts can name a new private
+%% address on every request: one warning for them all, and a zoned one is private
+%% too, so nothing is asked about it.
+private_addresses_in_a_header_warn_once_and_a_zoned_one_sends_nothing_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = api(#{<<"is_vpn">> => true}),
+        Warnings = collector(),
+        App = app(#{base_url => base_url(Api), retries => 0, on_warn => sink(Warnings),
+                    ip_selector => vpndetection_selectors:header(<<"X-Real-IP">>)}),
+
+        [begin
+             {200, Body} = get(App, "/", [{"X-Real-IP", Ip}]),
+             ?assertEqual({Ip, list_to_binary(Ip), true},
+                          {Ip, maps:get(<<"ip">>, Body), maps:get(<<"is_bogon">>, Body)})
+         end || Ip <- ["10.0.0.1", "192.168.1.1", "::1%lo", "::ffff:10.0.0.1%eth0"]],
+
+        ?assertEqual([], asked(Api)),
+        ?assertMatch([_], seen(Warnings)),
+        stop(App),
+        stop(Api)
+    end}.
+
 %% Behind a balancer speaking the PROXY protocol, every visitor arrives from the
 %% balancer, and the header it writes first on the connection names the visitor.
 %% Only a trusted peer's header is read: from anywhere else it is a forgery.
