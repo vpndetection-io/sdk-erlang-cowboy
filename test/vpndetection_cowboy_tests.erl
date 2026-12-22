@@ -323,6 +323,23 @@ private_addresses_in_a_header_warn_once_and_a_zoned_one_sends_nothing_test_() ->
         stop(Api)
     end}.
 
+%% A visitor writes any byte in a header. One that is no UTF-8, in a crawler's agent
+%% or in an entry of its own before the proxy's, failed its request with a 500.
+a_header_that_is_not_utf8_is_served_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = api(#{<<"is_vpn">> => false}),
+        App = app(#{base_url => base_url(Api), retries => 0, allow_bots => true,
+                    ip_selector => vpndetection_selectors:xff(1)}),
+        [begin
+             {Status, Body} = lines_get(App, Lines),
+             ?assertEqual({Lines, 200, <<"66.249.66.1">>, null},
+                          {Lines, Status, maps:get(<<"ip">>, Body), maps:get(<<"error">>, Body)})
+         end || Lines <- [[<<"X-Forwarded-For: 66.249.66.1">>, <<"User-Agent: Googlebot ", 255>>],
+                          [<<"X-Forwarded-For: ", 255, ", 66.249.66.1">>]]],
+        stop(App),
+        stop(Api)
+    end}.
+
 %% Behind a balancer speaking the PROXY protocol, every visitor arrives from the
 %% balancer, and the header it writes first on the connection names the visitor.
 %% Only a trusted peer's header is read: from anywhere else it is a forgery.
