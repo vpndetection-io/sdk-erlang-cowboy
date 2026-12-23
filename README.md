@@ -4,207 +4,226 @@
 [![HexDocs](https://img.shields.io/badge/hex-docs-blue.svg)](https://hexdocs.pm/vpndetection_cowboy)
 [![license](https://img.shields.io/github/license/vpndetection-io/sdk-erlang-cowboy.svg)](LICENSE)
 
-The official [Cowboy](https://github.com/ninenines/cowboy) middleware for the [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) API: it checks each visitor's IP for VPN, Tor and proxy use, and can block them with a 403.
-
-It classifies the visitor behind each request as VPN, residential proxy, Tor, hosting, CDN or relay, and puts the answer on the request. Blocking is opt-in.
-
-Elixir's `Plug.Cowboy` runs the same middleware chain, so this works there too through `protocol_options`.
+Cowboy middleware, for Erlang and for Elixir's Plug.Cowboy, that looks each visitor up for a VPN, Tor or a proxy before your handler runs. It gets its answers from the [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) API, puts them on the request, and refuses nobody until you say whom.
 
 ## Getting Started
 
 ```erlang
-{deps, [{vpndetection_cowboy, "~> 3.0"}]}.
-```
+%% rebar.config
+{deps, [cowboy, {vpndetection_cowboy, "~> 3.0"}]}.
 
-In a release, also name both in your `.app.src`, or the release boots without them and the first request fails with `undef`:
-
-```erlang
+%% your .app.src
 {applications, [kernel, stdlib, cowboy, vpndetection_cowboy]}
 ```
 
-Requires OTP 27 or newer, and Cowboy 2.13 or newer.
+**Don't skip the second line.** It makes no difference in a shell, but a release built without it leaves the middleware out and dies as it starts, with `undef`. You need OTP 27 and Cowboy 2.13, or newer, and an API key in `VPNDETECTION_API_KEY`, which [is free](https://app.vpndetection.io/auth/signup?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) and takes no card.
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy). A free key returns the core fields on its organization's quota, with VPN, Tor and relay detection; past the quota each lookup fails until the quota resets, and the request is let through ([below](#a-spent-quota-is-a-failed-lookup)). A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy)), adding `is_bot` (whether an automated client such as a search engine's crawler uses the address), the AS's `type`, the hosting, CDN and proxy flags, the provider behind each flag, and `bot`, whose bot it is and whether its operator vouches for the address. A field your plan does not answer is absent from the answer.
-
-Build the core once, at startup, and name this module in the chain:
+Say you run live auctions, and some sellers bid on their own lots from a second account to push the price up. On a VPN, the two look like strangers. So nobody bids over Tor here, and a bidder on a VPN has to put a card down first. Build the core once, when your application starts:
 
 ```erlang
-{ok, Core} = vpndetection_cowboy:core(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
-Dispatch = cowboy_router:compile([{'_', [{"/", my_handler, []}]}]),
-{ok, _} = cowboy:start_clear(http, [{port, 8080}], #{
-    env => #{dispatch => Dispatch, vpndetection => Core},
-    middlewares => [cowboy_router, vpndetection_cowboy, cowboy_handler]
-}).
+start(_Type, _Args) ->
+    {ok, Core} = vpndetection_cowboy:core(#{
+        api_key => os:getenv("VPNDETECTION_API_KEY"),
+        block_condition => #{is_tor => true}
+    }),
+    Dispatch = cowboy_router:compile([{'_', [{"/bids", bid_h, []}]}]),
+    {ok, _} = cowboy:start_clear(auction, [{port, 8080}], #{
+        env => #{dispatch => Dispatch, vpndetection => Core},
+        middlewares => [cowboy_router, vpndetection_cowboy, cowboy_handler]
+    }),
+    auction_sup:start_link().
 ```
 
-**After `cowboy_router`**, so a request no route matches gets its 404 from the router without costing a lookup, and a `skip` can read the `bindings` and `path_info` the router set; **before `cowboy_handler`**, so a blocked request never reaches one.
-
-The core owns the HTTP client and the answer cache, so build it once. One per request would mean neither ever helps.
-
-Your handler reads what it found:
+The handler decides about everyone else:
 
 ```erlang
-init(Req, State) ->
-    Body = case vpndetection_cowboy:lookup(Req) of
-        #{result := #{is_vpn := true}} -> <<"Hello, VPN user">>;
-        _ -> <<"Hello">>
+-module(bid_h).
+-export([init/2, decide/1]).
+
+init(Req0, State) ->
+    Body = case decide(vpndetection_cowboy:lookup(Req0)) of
+        ask -> <<"{\"next\":\"card\"}">>;
+        _ -> <<"{\"bid\":\"placed\"}">>
     end,
-    {ok, cowboy_req:reply(200, #{}, Body, Req), State}.
+    Req = cowboy_req:reply(200, #{<<"content-type">> => <<"application/json">>}, Body, Req0),
+    {ok, Req, State}.
+
+decide(#{result := #{is_relay := true}}) -> allow;   % an office, or iCloud Private Relay
+decide(#{result := #{is_vpn := true}}) -> ask;
+decide(#{result := #{}}) -> allow;
+decide(Unchecked) ->
+    logger:warning("bid taken unchecked: ~p", [Unchecked]),
+    record.
 ```
 
-By default nothing is blocked. Every request carries a lookup and your own code decides what to do with it, since whether a VPN visitor is a problem depends on what they're doing.
+The last clause is for the visitor nobody could look up, when `result` is `undefined`. Without it, your bids crash on the day the quota runs out.
 
-## Blocking
+The place in the list matters. After `cowboy_router`, a request for a page that doesn't exist gets its 404 and costs no lookup. Before `cowboy_handler`, a refused bid never reaches your code. If you name the middleware and forget the `vpndetection` key in `env`, everyone gets in, with one warning in the log.
 
-Set a `block_condition` and a matching request is answered with `403` and never reaches your handlers.
+## Tell it who the visitor is
 
-```erlang
-vpndetection_cowboy:core(#{api_key => Key, block_condition => #{is_vpn => true}}).
-```
-
-A condition is written in the shape of a result, keyed by the same names the API uses, and only the members you name are considered. That lets it reach the evidence, not just the flags:
+Cowboy knows who opened the connection and nothing more, and it has no setting for proxies you trust. That's fine with nothing in front. Behind nginx, every bidder is `127.0.0.1`, which is answered without a lookup and flags nobody. The log says so once: `resolved the client address as 127.0.0.1`. Choose the line for what you have, and add it to the core's options:
 
 ```erlang
-%% one provider
-#{is_vpn => true, vpn => #{provider => <<"nordvpn">>}}
+%% One proxy of yours that adds to X-Forwarded-For, such as nginx. With two, xff(2)
+ip_selector => vpndetection_selectors:xff(1)
 
-%% a numeric threshold
-#{resproxy => #{hits => #{gte => 5}}}
+%% Cloudflare, and no way around it
+ip_selector => vpndetection_selectors:header(<<"CF-Connecting-IP">>)
 
-%% any of these
-#{vpn => #{confidence => [<<"high">>, <<"medium">>]}}
-
-%% an ISP proxy: a proxy server in a datacenter, on address space an internet service provider registers or announces
-#{is_ispproxy => true, ispproxy => #{confidence => <<"high">>}}
-
-%% a list is OR
-[#{is_tor => true}, #{is_resproxy => true}]
-```
-
-Values are matched by equality, strings without regard to case. A list means any-of. A map of `gte`/`gt`/`lte`/`lt` bounds a number and combines into a range; every bound you give must hold. Members set to `false`, `null` or `undefined` are ignored, so a condition states the signals you act on; one that constrains nothing would match every request, and is refused when the core is built rather than silently blocking all your traffic.
-
-Atom and binary keys both work, so a condition can come straight out of `json:decode/1` on your app's config file:
-
-```erlang
-{ok, Raw} = file:read_file("policy.json"),
-vpndetection_cowboy:core(#{api_key => Key, block_condition => json:decode(Raw)}).
-```
-
-**Write strings as binaries.** An Erlang string is a list of codepoints, so `"nordvpn"` and an any-of of those numbers are the same term. A bare string is accepted anyway, but binaries have no such ambiguity and are what `json:decode/1` produces.
-
-Replace the refusal with `on_blocked`, which must reply:
-
-```erlang
-on_blocked => fun(Req, _Found) ->
-    cowboy_req:reply(403, #{}, <<"VPN not allowed">>, Req)
-end
-```
-
-## Letting verified crawlers through
-
-Set `allow_bots => true` and the middleware sends each request's own `User-Agent` with its lookup when it names a crawler, and a request whose answer says its agent is `verified` (the agent's operator, such as Google for Googlebot, vouches for the address) is never refused, whatever your `block_condition` matches. The answer is still attached, with its `user_agent` verdict:
-
-```erlang
-vpndetection_cowboy:core(#{api_key => Key, allow_bots => true,
-                           block_condition => #{is_hosting => true}}).
-```
-
-```erlang
-case vpndetection_cowboy:lookup(Req) of
-    #{result := #{user_agent := #{agent := Agent, verdict := <<"verified">>}}} -> {crawler, Agent};
-    _ -> visitor
-end
-```
-
-Any other agent, or none, is not sent, since its verdict could only be `not_bot`. One address is looked up with at most four crawler agents an hour: past those its lookup sends none, and a request passes as a crawler only where the answer's `bot.verified` is true. A condition can name the verdict, such as `#{user_agent => #{verdict => <<"spoofed">>}}` to refuse a crawler that is not what it claims; it can match only with `allow_bots` on. Not every plan answers the verdict ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy)): when an agent was sent and the answer carries no `user_agent`, nothing is let through and the middleware warns once, as `on_missing_field` says. A free key's answer carries no verdict, so it gets no bot pass. Off by default, so the cache holds one answer per address rather than one per agent.
-
-## Where the client address comes from
-
-Get this setting right, or none of the above works.
-
-By default the middleware uses `cowboy_req:peer/1`. **Cowboy has no trusted-proxy setting**, so that is the socket peer and nothing else. If your app sits behind nginx, a load balancer, or a CDN, every visitor arrives wearing your proxy's address, and that is the address that gets checked: VPN visitors pass unnoticed, and if it is a hosting address, a hosting rule blocks everyone. nginx on the same machine is `127.0.0.1` and a load balancer usually has a private address, which the middleware answers locally without a lookup, flagging nobody and logging a warning.
-
-For an edge that writes the address into its own header, name the header:
-
-```erlang
-ip_selector => vpndetection_selectors:header(<<"CF-Connecting-IP">>)   % or True-Client-IP
-```
-
-That header is read from every connection, whatever your proxy settings, so name it only when your edge is the one way in: let only its published address ranges reach the app, or have your own proxy drop the header from every other connection. Otherwise a visitor who reaches the app directly picks the address that gets looked up.
-
-`vpndetection_selectors:xff(0)` reads the left-most `X-Forwarded-For` entry. The left-most entry is whatever the caller sent, since proxies append to that header, so trust it only when an edge you control overwrites it. If you know how many proxies sit in front, count from the right instead: `xff(1)` is the address your nearest proxy saw.
-
-Behind a balancer that speaks the PROXY protocol (nginx's stream module with `proxy_protocol on`, HAProxy's `send-proxy`), start the listener with `proxy_header => true` and read the source address the header carries. Cowboy reads any connection's header that way, so the selector believes it only from the balancers you list, as addresses or CIDR blocks, and answers the socket peer for anyone else:
-
-```erlang
-{ok, _} = cowboy:start_clear(http, [{port, 8080}], #{
-    proxy_header => true,
-    env => #{dispatch => Dispatch, vpndetection => Core},
-    middlewares => [cowboy_router, vpndetection_cowboy, cowboy_handler]
-}),
-```
-
-and build the core with the selector:
-
-```erlang
+%% A balancer that speaks the PROXY protocol (HAProxy's send-proxy, nginx's proxy_protocol on).
+%% Put proxy_header => true beside env and middlewares
 ip_selector => vpndetection_selectors:proxy_protocol([<<"10.0.0.0/8">>])
 ```
 
-A balancer's own health check sends a header with no source, and is checked as the balancer. Cowboy's own guide says to enable `proxy_header` only on a listener that nothing but your balancers can reach.
+nginx adds the visitor to that header only if you tell it to, with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. `xff(1)` counts from the right, where your own proxy writes. `xff(0)` is the first entry, which is whatever the visitor typed, unless your edge throws the header away and writes it anew. The first two lines believe whoever connects, so nobody but the proxy may reach the port. The third believes only the balancers you list. Anything else can be a fun of your own that takes the request's headers, `fun(View) -> (maps:get(header, View))(<<"x-real-ip">>) end`.
 
-Anything else, pass your own fun. It receives a view of the request and returns an address:
+With `xff(1)` in place you can play nginx on your own machine, and bid as somebody on Surfshark in Tokyo:
 
-```erlang
-ip_selector => fun(View) -> (maps:get(header, View))(<<"x-real-ip">>) end
+```bash
+curl -H "X-Forwarded-For: 146.70.205.128" http://localhost:8080/bids
 ```
 
-If the address resolves to a private one, the middleware says so once through `on_warn`, which defaults to `logger:warning/1`. That is expected on localhost and is the signal to fix your configuration anywhere else.
+```json
+{"next":"card"}
+```
 
-An option the middleware does not read is warned of the same way when the core is built, naming the nearest one (`block_conditon` for `block_condition`, `on_blocekd` for `on_blocked`). It does nothing, and the core still builds.
+From `171.25.193.25`, a Tor node, the answer is a `403` with `{"error":"access denied"}`. [The visitor's address](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) has more kinds of proxy.
 
-## When a lookup fails
+## Refuse before the handler runs
 
-The request is let through, and the reason is on the lookup's `error` key. Our outage should not become yours, so a network failure, an exhausted quota or a rejected key all fail open.
+A `block_condition` is a piece of an answer. This one refuses Tor, and VPNs that show up in Japan or South Korea:
 
 ```erlang
-case vpndetection_cowboy:lookup(Req) of
-    #{error := #{kind := Kind}} when Kind =/= undefined ->
-        logger:warning("vpndetection unavailable: ~p", [Kind]);
-    _ ->
-        ok
+block_condition => [
+    #{is_tor => true},
+    #{is_vpn => true, location => #{country => [<<"JP">>, <<"KR">>]}}
+]
+```
+
+One map in the list is enough for a refusal, and inside a map everything has to hold. A list of values means any of them, and a number takes `gte`, `gt`, `lte` or `lt`. Write text as binaries, since `"JP"` is a list of two numbers to Erlang. A condition can come from a config file too, since what `json:decode/1` gives you works as it is.
+
+It can't say "unless". A `false` is ignored, so a rule about servers with `is_relay => false` in it still refuses the iPhones behind a relay. Decide that in the handler, as `decide/1` does. A condition with nothing else in it, like `#{is_vpn => false}`, would refuse the whole world, so `core/1` returns an error and your application doesn't start. And when your [plan](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) doesn't answer a field, nobody ever matches it. You get one warning. With `on_missing_field => error` it's a `500` that tells the visitor why, so keep that for a test server. [What a condition can say](https://docs.vpndetection.io/get-started/web-apps?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy#what-a-block-condition-can-say) has more of them.
+
+For words of your own, reply from `on_blocked`:
+
+```erlang
+on_blocked => fun(Req, _Found) ->
+    cowboy_req:reply(403, #{}, <<"We don't take bids over Tor.">>, Req)
 end
 ```
 
-Set `fail_closed => true` to block instead. Private addresses are answered locally and never fail, so this will not lock you out in development.
+## Look up bids, and leave pictures alone
 
-### A spent quota is a failed lookup
-
-A key past its organization's quota is refused with a 429, which the `vpndetection` library raises as `quota_exceeded` and never retries: it lasts until the quota resets. A paid key with overage off, or past its overage cap, is refused the same way. The middleware treats that as a failed lookup: the visitor is let through with no answer attached, `error` is `quota_exceeded`, no condition is evaluated, and `fail_closed => true` refuses the request as it does any failed lookup. The middleware logs it at error level, naming `quota_exceeded`, at most once a minute per core, so a site that fails open still hears of it. If an answer ever carries `cap_reached` true, the library raises it as `quota_exceeded` too, and it is logged the same way (its `result` is not carried). Wait for the quota to reset, or raise the quota or overage cap in Billing, to have answers again.
-
-## Cost and latency
-
-Answers are cached per core for an hour, so a returning visitor costs nothing, and private addresses never leave the process. A cache miss is one request to our API, bounded at 2500 ms by default and not retried: on a request path, failing open fast beats holding a visitor while we retry. Both are adjustable, and so is the cache, through a client you build yourself and pass as `client`.
-
-Skip what you do not care about:
+A middleware runs for every route of its listener. `skip` picks the requests that need no lookup, and it can read what the router found:
 
 ```erlang
-skip => fun(Req) -> cowboy_req:path(Req) =:= <<"/healthz">> end
+skip => fun(Req) -> cowboy_req:path(Req) =/= <<"/bids">> end
 ```
 
-If you already hold a `vpndetection` client, pass it as `client` and the middleware will share it rather than building a second cache.
+In a skipped request, `vpndetection_cowboy:lookup/1` is `undefined`.
 
-Beyond a few million distinct visitors a day, stop calling the API per request: [download the dataset](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy#databases) and look addresses up locally instead.
+## Decide once for a WebSocket
 
-## Absent is not false
-
-A free key's answer leaves out `is_bot`, the AS's `type`, `is_hosting`, `is_cdn`, the five proxy flags (`is_ispproxy`, with its `ispproxy` detail, among them) and `bot`, and of the detail behind each flag it answers only Tor's and relay's. A member your plan does not include is ABSENT from the result map, which means "not in your plan" rather than "checked, and no", the AS's `type` and `is_vpn` included: a result never reads `false` or an empty binary for either, and a missing `is_vpn` is unknown, never clean. A block condition on a member the answer left out never matches, and the middleware reports it as a missing member, as `on_missing_field` says.
+The upgrade is a request like any other, so the check runs then, once, however long the socket stays open. The callbacks after it never see the request. Hand them the decision as their state:
 
 ```erlang
-maps:get(is_hosting, Result, false)        % when you only want the flag
-maps:get(is_hosting, Result, undefined)    % when the difference matters
+init(Req, _State) ->
+    {cowboy_websocket, Req, bid_h:decide(vpndetection_cowboy:lookup(Req))}.
+
+websocket_handle({text, _Bid}, ask) -> {[{text, <<"card first">>}], ask};
+websocket_handle({text, Bid}, Decision) -> {[{text, place(Bid)}], Decision}.
 ```
 
-A `block_condition` naming a member your plan does not serve can never match, so the middleware warns once instead of failing silently. Set `on_missing_field => error` to make it an error, which this middleware answers with a `500`. A condition on `is_bot` or `asn.type` against a free key's answer is reported missing, by that path, and never matched.
+## Use it from Elixir
+
+Plug.Cowboy passes `protocol_options` on to Cowboy. An `env` in there takes the place of its own, routes included, so give the routes back. Without them every request is a `500`:
+
+```elixir
+{:ok, core} =
+  :vpndetection_cowboy.core(%{
+    api_key: System.fetch_env!("VPNDETECTION_API_KEY"),
+    block_condition: %{is_tor: true}
+  })
+
+routes = [{:_, [{:_, Plug.Cowboy.Handler, {Auction, Auction.init([])}}]}]
+
+children = [
+  {Plug.Cowboy,
+   scheme: :http,
+   plug: Auction,
+   options: [
+     port: 4000,
+     protocol_options: [
+       env: %{dispatch: :cowboy_router.compile(routes), vpndetection: core},
+       middlewares: [:cowboy_router, :vpndetection_cowboy, :cowboy_handler]
+     ]
+   ]}
+]
+```
+
+`Auction` is your plug, and this goes in your application's `start/2`. Inside the plug, the answer is on Cowboy's request:
+
+```elixir
+{_adapter, req} = conn.adapter
+
+case :vpndetection_cowboy.lookup(req) do
+  %{result: %{is_relay: true}} -> place(conn)
+  %{result: %{is_vpn: true}} -> ask_for_card(conn)
+  _ -> place(conn)
+end
+```
+
+A new Phoenix project runs on Bandit, which isn't Cowboy. There, call [the library](https://docs.vpndetection.io/integrations/erlang?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) from a plug of your own.
+
+## Refuse servers, and still be found in a search
+
+Say scripts copy your listings, and you want servers kept out. Googlebot runs on servers too, and so do many of the relays that iPhones go through. A condition on `is_hosting` would refuse them all, so write that rule in the handler, with both of them above it:
+
+```erlang
+decide(#{result := #{is_relay := true}}) -> allow;
+decide(#{result := #{user_agent := #{verdict := <<"verified">>}}}) -> allow;
+decide(#{result := #{is_vpn := true}}) -> ask;
+decide(#{result := #{is_hosting := true}}) -> refuse;
+```
+
+The clauses for everybody else stay underneath, and `init/2` answers a `refuse` with a `403`.
+
+The second clause needs `allow_bots => true` in the core's options, and a plan that answers `user_agent`. A request that calls itself a crawler is then looked up along with its `User-Agent`, and the answer says whether the crawler's owner vouches for the address. One address can try four names an hour.
+
+A crawler that proves itself also gets past your `block_condition`, whatever that says. To refuse the ones who only borrow a name, make the condition `#{user_agent => #{verdict => <<"spoofed">>}}`.
+
+## When no answer comes
+
+The bid goes through. `result` is `undefined`, `error` is a map whose `kind` says why, and no condition is tried, so Tor gets in too. Only a used-up quota is logged for you, as an error, once a minute at most. A revoked key or a slow network says nothing by itself, which is why `decide/1` writes a line. If your log fills up with `unauthorized`, replace the key, since until then you're checking nobody.
+
+`fail_closed => true` refuses instead, for a listener where that's the lesser harm. It won't lock you out of your own machine, since a private address always gets an answer. [Which moments call for it](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy).
+
+## What a visitor waits for
+
+An address is looked up once an hour. The visitor waits for that lookup, 2.5 seconds at most, and there's no second try. The core remembers the last 10,000 addresses in a process of its own, which ends with the process that called `core/1`. Your application's `start/2` is a good place for it, and a remote shell is not. If the log says `the result cache has stopped`, that's what happened. When a busy site's lookups add up, [compare that with a file](https://docs.vpndetection.io/get-started/api-or-database?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) of your own.
+
+## Options
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `api_key` | the key for the lookups | |
+| `client` | a `vpndetection` client you already have, with its cache, its `timeout_ms` and its `retries` | one of its own |
+| `ip_selector` | finds the visitor's address | `cowboy_req:peer/1` |
+| `block_condition` | refuses whoever matches | nobody |
+| `on_blocked` | writes the refusal, and must reply | `403` and a line of JSON |
+| `skip` | leaves a request alone | looks at all of them |
+| `allow_bots` | lets proven crawlers past the condition | `false` |
+| `fail_closed` | refuses when there is no answer | `false` |
+| `on_missing_field` | `warn`, `error` or `ignore` a field your plan lacks | `warn` |
+| `timeout_ms`, `retries` | how long to wait and how often to try again | `2500`, `0` |
+| `on_warn` | where warnings go | `logger:warning/1` |
+
+A client of your own waits 30 seconds and tries twice more, unless you build it with something shorter. Misspell an option and the log suggests the right one, but the core starts without it, so read the log after a change.
+
+## A field that isn't in the answer
+
+Your plan doesn't include it, and that is no judgment of the visitor. `maps:get(is_hosting, Result, not_asked)` tells it apart from a `false`, and [plans and fields](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy#a-missing-field-is-not-false) shows which rule needs which plan.
 
 ## Other Libraries
 

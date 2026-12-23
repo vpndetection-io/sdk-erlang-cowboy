@@ -438,7 +438,7 @@ a_condition_that_constrains_nothing_is_refused_when_the_core_is_built_test() ->
     ?assertMatch({error, {constrains_nothing, _, _}},
                  vpndetection_cowboy:core(#{block_condition => #{is_vpn => false}})).
 
-%% Built as the README builds it. `os:getenv/1' answers `false' for an unset
+%% Built with the key and nothing else. `os:getenv/1' answers `false' for an unset
 %% variable, which made the core raise function_clause until vpndetection 3.5.2;
 %% now it runs with no key and says so once.
 the_readme_setup_builds_with_the_variable_set_or_unset_test() ->
@@ -466,7 +466,7 @@ the_readme_setup_builds_with_the_variable_set_or_unset_test() ->
 warnings() ->
     receive {warned, Message} -> [Message | warnings()] after 0 -> [] end.
 
-%% The README's setup again, from a PUBLIC peer with a forged X-Forwarded-For, the
+%% The same setup again, from a PUBLIC peer with a forged X-Forwarded-For, the
 %% lookup answered by the stub: a core that dropped the key, or read the header by
 %% default, would pass the test above. Cowboy's peer is the socket's, which a
 %% client on this machine cannot make public, so the request goes to the
