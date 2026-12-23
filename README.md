@@ -174,7 +174,7 @@ case :vpndetection_cowboy.lookup(req) do
 end
 ```
 
-A new Phoenix project runs on Bandit, which isn't Cowboy. There, call [the library](https://docs.vpndetection.io/integrations/erlang?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) from a plug of your own.
+A new Phoenix project runs on Bandit, which isn't Cowboy. There, call [the library](https://docs.vpndetection.io/sdks/erlang?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) from a plug of your own.
 
 ## Refuse servers, and still be found in a search
 
