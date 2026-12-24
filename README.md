@@ -103,7 +103,7 @@ block_condition => [
 
 One map in the list is enough for a refusal, and inside a map everything has to hold. A list of values means any of them, and a number takes `gte`, `gt`, `lte` or `lt`. Write text as binaries, since `"JP"` is a list of two numbers to Erlang. A condition can come from a config file too, since what `json:decode/1` gives you works as it is.
 
-It can't say "unless". A `false` is ignored, so a rule about servers with `is_relay => false` in it still refuses the iPhones behind a relay. Decide that in the handler, as `decide/1` does. A condition with nothing else in it, like `#{is_vpn => false}`, would refuse the whole world, so `core/1` returns an error and your application doesn't start. And when your [plan](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) doesn't answer a field, nobody ever matches it. You get one warning. With `on_missing_field => error` it's a `500` that tells the visitor why, so keep that for a test server. [What a condition can say](https://docs.vpndetection.io/get-started/web-apps?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy#what-a-block-condition-can-say) has more of them.
+It can't say "unless". A `false` is ignored, so a rule about servers with `is_relay => false` in it still refuses the iPhones behind a relay. Decide that in the handler, as `decide/1` does. A condition with nothing else in it, like `#{is_vpn => false}`, would refuse the whole world, so `core/1` returns an error and your application doesn't start. And when your [plan](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy) doesn't answer a field, nobody ever matches it. You get one warning. With `on_missing_field => error` it's a `500` instead, where the visitor reads `internal error` and your log names the field, so keep that for a test server. [What a condition can say](https://docs.vpndetection.io/get-started/web-apps?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy#what-a-block-condition-can-say) has more of them.
 
 For words of your own, reply from `on_blocked`:
 
@@ -195,7 +195,7 @@ A crawler that proves itself also gets past your `block_condition`, whatever tha
 
 ## When no answer comes
 
-The bid goes through. `result` is `undefined`, `error` is a map whose `kind` says why, and no condition is tried, so Tor gets in too. Only a used-up quota is logged for you, as an error, once a minute at most. A revoked key or a slow network says nothing by itself, which is why `decide/1` writes a line. If your log fills up with `unauthorized`, replace the key, since until then you're checking nobody.
+The bid goes through. `result` is `undefined`, `error` is a map whose `kind` says why, and no condition is tried, so Tor gets in too. The log hears of it: a used-up quota or a refused key as an error, and a network failure, a server fault or a rate limit as a warning, each once a minute at most. `decide/1` writes a line for every bid it takes unchecked. If your log fills up with `unauthorized`, replace the key, since until then you're checking nobody.
 
 `fail_closed => true` refuses instead, for a listener where that's the lesser harm. It won't lock you out of your own machine, since a private address always gets an answer. [Which moments call for it](https://docs.vpndetection.io/get-started/production?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang-cowboy).
 

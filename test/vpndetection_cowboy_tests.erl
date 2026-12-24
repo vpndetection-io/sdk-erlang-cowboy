@@ -53,7 +53,7 @@ assert_condition(#{<<"condition">> := Condition, <<"expect">> := Expect, <<"why"
         200 -> ?assertEqual({attached(Case, Ip), Why}, {maps:with(maps:keys(attached(Case, Ip)), Seen), Why})
     end,
     Missing = maps:get(<<"missing">>, Expect, []),
-    Reported = [W || W <- seen(Warnings), binary:match(W, <<"does not include">>) =/= nomatch],
+    Reported = [W || W <- seen(Warnings), binary:match(W, <<"can never match">>) =/= nomatch],
     ?assertEqual({min(length(Missing), 1), Why}, {length(Reported), Why}),
     [?assertNotEqual({M, nomatch}, {M, binary:match(hd(Reported), M)}) || M <- Missing],
     stop(App),
@@ -144,9 +144,9 @@ a_spent_quota_lets_the_visitor_through_and_fail_closed_refuses_it_test_() ->
         stop(Api)
     end}.
 
-%% A failure that is no spent quota never writes the line: a server error and a refused key
-%% fail open as before, and say nothing here.
-a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
+%% A failure that is no spent quota never writes the quota's line: a server error and a
+%% refused key fail open as before, each with one line of its own.
+a_failure_that_is_no_spent_quota_writes_no_quota_line_test_() ->
     {setup, fun start_apps/0, fun stop_apps/1, fun() ->
         Handler = log_to_self(),
         [begin
@@ -159,7 +159,9 @@ a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
              stop(App),
              stop(Api)
          end || {Status, Kind} <- [{500, <<"server_error">>}, {401, <<"unauthorized">>}]],
-        ?assertEqual([], logged()),
+        Lines = logged(),
+        ?assertMatch([{warning, _}, {error, _}], Lines),
+        ?assertEqual([], [Line || {_, Line} <- Lines, binary:match(Line, <<"quota">>) =/= nomatch]),
         logger:remove_handler(Handler)
     end}.
 
@@ -323,6 +325,23 @@ private_addresses_in_a_header_warn_once_and_a_zoned_one_sends_nothing_test_() ->
         stop(Api)
     end}.
 
+%% The text after a `%' is whatever the visitor wrote, so no part of it is named.
+corpus_the_private_address_warning_names_no_part_of_a_zone_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        #{<<"zoned">> := #{<<"ip">> := Zoned, <<"names">> := Named}} = corpus(<<"bogonWarning">>),
+        Self = self(),
+        {ok, Configured} = vpndetection_cowboy:core(#{api_key => <<"k">>,
+                                                      on_warn => fun(W) -> Self ! {warned, W} end,
+                                                      ip_selector => vpndetection_selectors:header(<<"x-real-ip">>)}),
+        Req = #{peer => {{45, 83, 91, 1}, 40000}, headers => #{<<"x-real-ip">> => Zoned}},
+        {ok, _, _} = vpndetection_cowboy:execute(Req, #{vpndetection => Configured}),
+        [Warning] = warnings(),
+        ?assertNotEqual(nomatch, binary:match(Warning, <<"as ", Named/binary, ", which is not a public">>)),
+        ?assertEqual(nomatch, binary:match(Warning, <<"forged">>)),
+        ?assertEqual(nomatch, binary:match(Warning, <<27>>)),
+        vpndetection_middleware:close(maps:get(core, Configured))
+    end}.
+
 %% A visitor writes any byte in a header. One that is no UTF-8, in a crawler's agent
 %% or in an entry of its own before the proxy's, failed its request with a 500.
 a_header_that_is_not_utf8_is_served_test_() ->
@@ -446,7 +465,7 @@ the_readme_setup_builds_with_the_variable_set_or_unset_test() ->
     try
         os:putenv("VPNDETECTION_API_KEY", "sekrit"),
         {ok, #{core := Keyed}} = vpndetection_cowboy:core(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
-        ?assertEqual(<<"sekrit">>, maps:get(api_key, maps:get(client, Keyed))),
+        ?assertEqual(<<"sekrit">>, (maps:get(api_key, maps:get(client, Keyed)))()),
         vpndetection_middleware:close(Keyed),
 
         os:unsetenv("VPNDETECTION_API_KEY"),
@@ -591,6 +610,113 @@ an_unconfigured_middleware_lets_the_request_through_test_() ->
         stop(App)
     end}.
 
+%%% -------------------------------------------- failed lookups, keys and agents
+
+%% A lookup that fails is told by its kind, once a minute, at the level the corpus names,
+%% with no word of the answer or the request. The peer is public and the request goes to
+%% the middleware callback, as the README's setup meets a visitor.
+corpus_a_failed_lookup_is_logged_by_its_kind_test_() ->
+    #{<<"cases">> := Cases, <<"condition">> := Condition, <<"expect">> := Expect} = corpus(<<"failedLookups">>),
+    {setup, fun start_apps/0, fun stop_apps/1,
+     [{lists:flatten(io_lib:format("~s, ~s", [Name, Side])),
+       fun() -> assert_failure_logged(Case, Condition, Side, maps:get(Side, Expect)) end}
+      || #{<<"name">> := Name} = Case <- Cases, Side <- [<<"failOpen">>, <<"failClosed">>]]}.
+
+assert_failure_logged(#{<<"status">> := Status, <<"headers">> := Headers, <<"body">> := Body, <<"log">> := Log},
+                      Condition, Side, #{<<"passes">> := Passes}) ->
+    Api = api(Body, Status, Headers),
+    Handler = log_to_self(),
+    _ = logged(),
+    {ok, Configured} = vpndetection_cowboy:core(#{
+        api_key => <<"k">>, base_url => base_url(Api), block_condition => Condition,
+        fail_closed => Side =:= <<"failClosed">>,
+        on_blocked => fun(Req, _Found) -> Req#{refused => true} end}),
+    Req = #{peer => {{45, 83, 91, 1}, 40000}, headers => #{}},
+    Outcomes = [vpndetection_cowboy:execute(Req, #{vpndetection => Configured}) || _ <- lists:seq(1, 3)],
+    case Passes of
+        true ->
+            [?assertMatch({ok, _, _}, Outcome) || Outcome <- Outcomes],
+            [?assertMatch(#{result := undefined}, vpndetection_cowboy:lookup(Sent))
+             || {ok, Sent, _} <- Outcomes];
+        false ->
+            [?assertMatch({stop, #{refused := true}}, Outcome) || Outcome <- Outcomes]
+    end,
+    case Log of
+        null ->
+            ?assertEqual([], logged());
+        #{<<"level">> := Level, <<"names">> := Kind} ->
+            [{Logged, Line}] = logged(),
+            ?assertEqual(case Level of <<"warn">> -> warning; _ -> binary_to_atom(Level) end, Logged),
+            ?assertNotEqual(nomatch, binary:match(Line, Kind)),
+            [?assertEqual({Text, nomatch}, {Text, binary:match(Line, Text)})
+             || Text <- [?PUBLIC_IP | maps:values(Body)]]
+    end,
+    logger:remove_handler(Handler),
+    vpndetection_middleware:close(maps:get(core, Configured)),
+    stop(Api).
+
+%% No key, or a blank one, is said once when the core is built, and the core still looks
+%% a public visitor up.
+corpus_a_core_built_with_no_key_warns_once_test_() ->
+    #{<<"keys">> := Keys, <<"warnings">> := Want, <<"names">> := Names} = corpus(<<"noKey">>),
+    {setup, fun start_apps/0, fun stop_apps/1,
+     [{lists:flatten(io_lib:format("~0p", [Options])), fun() ->
+         Api = api(#{<<"is_vpn">> => true}),
+         Self = self(),
+         {ok, Configured} = vpndetection_cowboy:core(Options#{
+             base_url => base_url(Api), on_warn => fun(W) -> Self ! {warned, W} end}),
+         Req = #{peer => {{45, 83, 91, 1}, 40000}, headers => #{}},
+         {ok, Sent, _} = vpndetection_cowboy:execute(Req, #{vpndetection => Configured}),
+         ?assertMatch(#{result := #{is_vpn := true}}, vpndetection_cowboy:lookup(Sent)),
+         Lines = warnings(),
+         ?assertEqual(Want, length(Lines)),
+         [?assertNotEqual({Said, nomatch}, {Said, binary:match(Line, Said)})
+          || Line <- Lines,
+             Said <- [Names, <<"api_key">>, <<"https://app.vpndetection.io">>, <<"may never match">>]],
+         vpndetection_middleware:close(maps:get(core, Configured)),
+         stop(Api)
+      end} || Options <- [#{} | [#{api_key => Key} || Key <- Keys]]]}.
+
+%% A long agent is sent cut to what the API reads, so a refused visitor stays refused.
+corpus_a_long_agent_is_cut_and_still_refused_test_() ->
+    #{<<"ip">> := Ip, <<"condition">> := Condition, <<"agents">> := Agents,
+      <<"expect">> := #{<<"blocked">> := true, <<"requests">> := Requests}} = corpus(<<"longAgent">>),
+    {ok, Peer} = inet:parse_strict_address(binary_to_list(Ip)),
+    {setup, fun start_apps/0, fun stop_apps/1,
+     [{lists:flatten(io_lib:format("~b bytes", [SentBytes])), fun() ->
+         Agent = iolist_to_binary([Prefix, lists:duplicate(Times, Repeat)]),
+         Api = verdict_api(),
+         {ok, Configured} = vpndetection_cowboy:core(#{
+             api_key => <<"k">>, base_url => base_url(Api), allow_bots => true, block_condition => Condition,
+             on_blocked => fun(Req, _Found) -> Req#{refused => true} end, on_warn => fun(_) -> ok end}),
+         Req = #{peer => {Peer, 40000}, headers => #{<<"user-agent">> => Agent}},
+         ?assertMatch({stop, #{refused := true}},
+                      vpndetection_cowboy:execute(Req, #{vpndetection => Configured})),
+         Seen = [Value || {agent, Value} <- seen(asked_by(Api))],
+         ?assertEqual(Requests, length(Seen)),
+         ?assertEqual([binary:part(Agent, 0, SentBytes)], Seen),
+         vpndetection_middleware:close(maps:get(core, Configured)),
+         stop(Api)
+      end} || #{<<"prefix">> := Prefix, <<"repeat">> := Repeat, <<"times">> := Times,
+                <<"sentBytes">> := SentBytes} <- Agents]}.
+
+%% Under `on_missing_field => error' the visitor is told nothing of what the site blocks
+%% on, and the log is, once however many requests fail.
+a_missing_member_answers_an_internal_error_and_tells_the_log_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = api(#{<<"is_vpn">> => false}),
+        Handler = log_to_self(),
+        _ = logged(),
+        App = app(#{api_key => <<"k">>, base_url => base_url(Api), on_missing_field => error,
+                    block_condition => #{is_resproxy => true}, ip_selector => fun(_) -> ?PUBLIC_IP end}),
+        [?assertEqual({500, <<"{\"error\":\"internal error\"}">>}, raw(App, "/", [])) || _ <- [1, 2, 3]],
+        [{error, Line}] = logged(),
+        ?assertNotEqual(nomatch, binary:match(Line, <<"block_condition names is_resproxy">>)),
+        logger:remove_handler(Handler),
+        stop(App),
+        stop(Api)
+    end}.
+
 %%% ------------------------------------------------------------------- the app
 
 %% A handler that reports back what the middleware attached.
@@ -607,13 +733,13 @@ init(Req, {verdicts, Asked} = State) ->
     end,
     Answer = json:encode(Verdict#{<<"ip">> => Address, <<"is_vpn">> => true}),
     {ok, cowboy_req:reply(200, #{<<"content-type">> => <<"application/json">>}, Answer, Req), State};
-init(Req, {api, Body, Status, Asked} = State) ->
+init(Req, {api, Body, Status, Headers, Asked} = State) ->
     Address = iolist_to_binary(lists:join($/, cowboy_req:path_info(Req))),
     Asked ! {asked, Address},
     Asked ! {authorization, cowboy_req:header(<<"authorization">>, Req, undefined)},
     Answer = json:encode(Body#{<<"ip">> => Address}),
     {ok,
-        cowboy_req:reply(Status, #{<<"content-type">> => <<"application/json">>}, Answer, Req),
+        cowboy_req:reply(Status, Headers#{<<"content-type">> => <<"application/json">>}, Answer, Req),
         State};
 init(Req, State) ->
     Found = vpndetection_cowboy:lookup(Req),
@@ -640,8 +766,9 @@ error_kind(#{error := Error}) -> atom_to_binary(maps:get(kind, Error), utf8).
 null_for_undefined(undefined) -> null;
 null_for_undefined(Value) -> Value.
 
+%% A key is set, so that the warning of none is no part of what a test reads.
 app(Options) ->
-    {ok, Core} = vpndetection_cowboy:core(Options),
+    {ok, Core} = vpndetection_cowboy:core(maps:merge(#{api_key => <<"k">>}, Options)),
     listen(#{dispatch => dispatch(), vpndetection => Core}).
 
 dispatch() ->
@@ -656,7 +783,7 @@ listen(Env) ->
     {Name, ranch:get_port(Name)}.
 
 proxied_app(Options) ->
-    {ok, Core} = vpndetection_cowboy:core(Options),
+    {ok, Core} = vpndetection_cowboy:core(maps:merge(#{api_key => <<"k">>}, Options)),
     Name = {app, make_ref()},
     {ok, _} = cowboy:start_clear(Name, [{port, 0}], #{
         proxy_header => true,
@@ -706,10 +833,13 @@ api(Body) ->
     api(Body, 200).
 
 api(Body, Status) ->
+    api(Body, Status, #{}).
+
+api(Body, Status, Headers) ->
     Asked = collector(),
     Name = {api, make_ref()},
     Dispatch = cowboy_router:compile([
-        {'_', [{"/[...]", ?MODULE, {api, maps:without([<<"ip">>], Body), Status, Asked}}]}
+        {'_', [{"/[...]", ?MODULE, {api, maps:without([<<"ip">>], Body), Status, Headers, Asked}}]}
     ]),
     {ok, _} = cowboy:start_clear(Name, [{port, 0}], #{env => #{dispatch => Dispatch}}),
     {Name, ranch:get_port(Name), Asked}.

@@ -50,6 +50,10 @@
 %% Whether the missing core has been said.
 -define(UNCONFIGURED, {?MODULE, unconfigured}).
 
+%% A condition the answer cannot meet fails every request alike under
+%% `on_missing_field => error', so its line is logged at most this often per core.
+-define(LOG_MS, 60000).
+
 %% @doc Build the core, refusing a condition that constrains nothing, and an option
 %% that no request could use: `{error, {bad_option, Name, Value, Message}}'.
 %%
@@ -60,6 +64,11 @@
 %% Do this ONCE, at startup, and put the result in the protocol env: it owns the
 %% HTTP client and the answer cache, and one per request would mean neither ever
 %% helps.
+%%
+%% With `on_missing_field => error', a request whose answer lacks a member the
+%% condition names is answered 500 with `{"error":"internal error"}', and which
+%% member it was goes to logger:error/1, at most once a minute, never to the
+%% visitor.
 -spec core(options()) -> {ok, map()} | {error, term()}.
 core(Options) ->
     case uncallable(Options) of
@@ -79,7 +88,8 @@ build(Options) ->
             {ok, #{
                 core => Core,
                 on_blocked => maps:get(on_blocked, Options, fun refuse/2),
-                skip => maps:get(skip, Options, fun(_Req) -> false end)
+                skip => maps:get(skip, Options, fun(_Req) -> false end),
+                error_logged => never_logged()
             }}
     end.
 
@@ -131,7 +141,7 @@ warn_unconfigured() ->
 lookup(Req) ->
     maps:get(?REQ_KEY, Req, undefined).
 
-classify(#{core := Core, on_blocked := OnBlocked, skip := Skip}, Req, Env) ->
+classify(#{core := Core, on_blocked := OnBlocked, skip := Skip} = Configured, Req, Env) ->
     case Skip(Req) of
         true ->
             {ok, Req, Env};
@@ -142,8 +152,10 @@ classify(#{core := Core, on_blocked := OnBlocked, skip := Skip}, Req, Env) ->
                 %% here: it rides on the lookup's `error' key and the visitor is
                 %% let through.
                 {error, {missing_members, _Missing, Message}} ->
-                    {stop, cowboy_req:reply(500, #{<<"content-type">> => <<"text/plain">>},
-                                            Message, Req)};
+                    %% The message names what the site blocks on, so it is the log's alone.
+                    log_refusal(Configured, Message),
+                    {stop, cowboy_req:reply(500, #{<<"content-type">> => <<"application/json">>},
+                                            <<"{\"error\":\"internal error\"}">>, Req)};
                 {ok, #{blocked := true} = Found} ->
                     {stop, OnBlocked(Req#{?REQ_KEY => Found}, Found)};
                 {ok, Found} ->
@@ -173,6 +185,23 @@ view(Req) ->
             end
         end
     }.
+
+%% Set a minute back, so the first line is logged.
+never_logged() ->
+    Ref = atomics:new(1, [{signed, true}]),
+    ok = atomics:put(Ref, 1, erlang:monotonic_time(millisecond) - ?LOG_MS),
+    Ref.
+
+log_refusal(#{error_logged := Logged}, Message) ->
+    Now = erlang:monotonic_time(millisecond),
+    Last = atomics:get(Logged, 1),
+    case Now - Last >= ?LOG_MS andalso atomics:compare_exchange(Logged, 1, Last, Now) =:= ok of
+        true ->
+            logger:error(<<"vpndetection: answered 500, since on_missing_field is error: ", Message/binary,
+                           " (logged at most once a minute)">>);
+        false ->
+            ok
+    end.
 
 refuse(Req, _Found) ->
     cowboy_req:reply(
