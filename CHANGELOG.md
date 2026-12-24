@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.7 - 2026-12-24
+
+### Features
+
+- Require vpndetection 4.4.0: failed lookups are logged, the key stays hidden ([`e71260a`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/e71260a2f9188c67eb68a3383a6cc7632c1fe465))
+
+### Fixes
+
+- Answer a missing member with internal error, and log which it was ([`1d8085a`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/1d8085abcd9f6f758d6767df87a2004befa679f7))
+
 ## 3.0.6 - 2026-12-22
 
 ### Fixes
