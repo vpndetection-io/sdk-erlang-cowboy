@@ -115,10 +115,10 @@ end
 
 ## Look up bids, and leave pictures alone
 
-A middleware runs for every route of its listener. `skip` picks the requests that need no lookup, and it can read what the router found:
+A middleware runs for every route of its listener. `skip` picks the requests that need no lookup. Name those, and look up everything else, since the router takes `/bids/` to your bid handler too, and a `skip` that asks whether the path is `/bids` would wave it through:
 
 ```erlang
-skip => fun(Req) -> cowboy_req:path(Req) =/= <<"/bids">> end
+skip => fun(Req) -> lists:member(cowboy_req:path(Req), [<<"/healthz">>, <<"/logo.png">>]) end
 ```
 
 In a skipped request, `vpndetection_cowboy:lookup/1` is `undefined`.
@@ -132,7 +132,10 @@ init(Req, _State) ->
     {cowboy_websocket, Req, bid_h:decide(vpndetection_cowboy:lookup(Req))}.
 
 websocket_handle({text, _Bid}, ask) -> {[{text, <<"card first">>}], ask};
-websocket_handle({text, Bid}, Decision) -> {[{text, place(Bid)}], Decision}.
+websocket_handle({text, Bid}, Decision) -> {[{text, place(Bid)}], Decision};
+websocket_handle(_PingOrBinary, Decision) -> {[], Decision}.
+
+websocket_info(_Message, Decision) -> {[], Decision}.
 ```
 
 ## Use it from Elixir
@@ -187,7 +190,20 @@ decide(#{result := #{is_vpn := true}}) -> ask;
 decide(#{result := #{is_hosting := true}}) -> refuse;
 ```
 
-The clauses for everybody else stay underneath, and `init/2` answers a `refuse` with a `403`.
+The clauses for everybody else stay underneath. `refuse` is a new decision, so give it a clause wherever one is acted on, or the bid is placed all the same. In `init/2`:
+
+```erlang
+init(Req0, State) ->
+    {Status, Body} = case decide(vpndetection_cowboy:lookup(Req0)) of
+        refuse -> {403, <<"{\"error\":\"access denied\"}">>};
+        ask -> {200, <<"{\"next\":\"card\"}">>};
+        _ -> {200, <<"{\"bid\":\"placed\"}">>}
+    end,
+    Req = cowboy_req:reply(Status, #{<<"content-type">> => <<"application/json">>}, Body, Req0),
+    {ok, Req, State}.
+```
+
+A socket needs `websocket_handle({text, _Bid}, refuse)` above its other clauses in the same way.
 
 The second clause needs `allow_bots => true` in the core's options, and a plan that answers `user_agent`. A request that calls itself a crawler is then looked up along with its `User-Agent`, and the answer says whether the crawler's owner vouches for the address. One address can try four names an hour.
 
