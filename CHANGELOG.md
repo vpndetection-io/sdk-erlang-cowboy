@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.8 - 2026-12-25
+
+### Features
+
+- Require vpndetection 4.5.0: lookup refuses text that is no address ([`8f0fb5f`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/8f0fb5fde6dd7d720318896e122d5b085bc6097c))
+
+### Fixes
+
+- Keep a listener working across hot code upgrades ([`bb25f71`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/bb25f71e2ed36d239446f6634933234f2f46127d))
+- Refuse options that are no map without printing them ([`966940a`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/966940a1a1757cc5addd2b9a0b615114e036f483))
+
 ## 3.0.7 - 2026-12-24
 
 ### Features
