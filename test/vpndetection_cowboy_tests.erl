@@ -561,6 +561,24 @@ allow_bots_lets_a_verified_crawler_through_for_a_public_peer_test_() ->
         stop(Api)
     end}.
 
+%% Past its four crawler names an address is looked up without one, and the handler is told, so a
+%% missing verdict isn't read as the plan's doing.
+the_handler_is_told_when_a_crawlers_agent_was_withheld_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = verdict_api(),
+        {ok, Configured} = vpndetection_cowboy:core(#{api_key => <<"k">>, base_url => base_url(Api),
+                                                      allow_bots => true, on_warn => fun(_) -> ok end}),
+        Withheld = [begin
+                        Agent = <<"Mozilla/5.0 (compatible; Examplebot/", (integer_to_binary(N))/binary, ".0)">>,
+                        Req = #{peer => {{66, 249, 66, 1}, 40000}, headers => #{<<"user-agent">> => Agent}},
+                        {ok, Passed, _Env} = vpndetection_cowboy:execute(Req, #{vpndetection => Configured}),
+                        maps:get(agent_withheld, vpndetection_cowboy:lookup(Passed), absent)
+                    end || N <- lists:seq(1, 5)],
+        ?assertEqual([absent, absent, absent, absent, true], Withheld),
+        vpndetection_middleware:close(maps:get(core, Configured)),
+        stop(Api)
+    end}.
+
 %% A bogon peer, local development with no proxy, sending a crawler's agent under a
 %% condition on the verdict, built as the README builds `allow_bots': answered
 %% locally with no verdict, which is no plan gap, so `on_missing_field' set to

@@ -205,7 +205,7 @@ init(Req0, State) ->
 
 A socket needs `websocket_handle({text, _Bid}, refuse)` above its other clauses in the same way.
 
-The second clause needs `allow_bots => true` in the core's options, and a plan that answers `user_agent`. A request that calls itself a crawler is then looked up along with its `User-Agent`, and the answer says whether the crawler's owner vouches for the address. One address can try four names an hour.
+The second clause needs `allow_bots => true` in the core's options, and a plan that answers `user_agent`. A request that calls itself a crawler is then looked up along with its `User-Agent`, and the answer says whether the crawler's owner vouches for the address. One address can try four names an hour. After the fourth, or where the crawler's name sits past the header's first 1,024 bytes, the lookup goes without it and is marked `agent_withheld => true`, so a missing verdict there says nothing about your plan.
 
 A crawler that proves itself also gets past your `block_condition`, whatever that says. To refuse the ones who only borrow a name, make the condition `#{user_agent => #{verdict => <<"spoofed">>}}`.
 
