@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.9 - 2026-12-26
+
+### Features
+
+- Require vpndetection 4.6.0: agent_withheld, and no key in inets errors ([`0316513`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/0316513129db7a11e8291b7847c96687034d5a74))
+- Middleware: recognize 8 more crawlers ([`18a787e`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/18a787e1472c30e59a6e628dde7709b6d1c67b51))
+
 ## 3.0.8 - 2026-12-25
 
 ### Features
