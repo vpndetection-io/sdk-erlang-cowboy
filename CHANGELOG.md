@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.10 - 2026-12-27
+
+### Features
+
+- Middleware: recognize 4 more crawlers ([`9d527ec`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/9d527ec82e94144841ed5e700be1f958b58ecb6f))
+
+### Fixes
+
+- Require vpndetection 4.6.1: a wrong base URL is logged, logins stay private ([`37a57cb`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/37a57cbfc6eb30e2f2dc76ed0c3d7de603ef8c20))
+
 ## 3.0.9 - 2026-12-26
 
 ### Features
