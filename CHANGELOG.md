@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.11 - 2026-12-28
+
+### Features
+
+- Require vpndetection 4.7.0: proxy match, five more crawlers, base URL fixes ([`99f00f2`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/99f00f2cd9d3d7177faca99c5fd25168f96570e2))
+
 ## 3.0.10 - 2026-12-27
 
 ### Features
