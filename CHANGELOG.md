@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.12 - 2026-12-28
+
+### Fixes
+
+- Require vpndetection 4.7.1: clients built at once no longer wait on each other ([`da6b4cf`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/da6b4cfbb246de2cf4abb1bc916b78eaccb81c6b))
+
 ## 3.0.11 - 2026-12-28
 
 ### Features
