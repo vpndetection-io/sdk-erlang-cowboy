@@ -303,6 +303,21 @@ a_header_selector_reads_the_edge_that_writes_it_test_() ->
         stop(Api)
     end}.
 
+%% A proxy may write the visitor's address with its port, 45.83.91.1:51234. The visitor is
+%% looked up without it, so a condition still refuses them.
+an_address_a_proxy_wrote_with_its_port_is_refused_test_() ->
+    {setup, fun start_apps/0, fun stop_apps/1, fun() ->
+        Api = api(#{<<"is_vpn">> => true}),
+        App = app(#{base_url => base_url(Api), retries => 0, block_condition => #{is_vpn => true},
+                    ip_selector => vpndetection_selectors:header(<<"X-Real-IP">>)}),
+
+        {Status, _} = get(App, "/", [{"X-Real-IP", "45.83.91.1:51234"}]),
+
+        ?assertEqual({403, [?PUBLIC_IP]}, {Status, asked(Api)}),
+        stop(App),
+        stop(Api)
+    end}.
+
 %% A visitor who writes the header the selector trusts can name a new private
 %% address on every request: one warning for them all, and a zoned one is private
 %% too, so nothing is asked about it.
