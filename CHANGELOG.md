@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.13 - 2026-12-29
+
+### Fixes
+
+- Require vpndetection 4.7.2: visitor addresses with a port are checked ([`cbd4d67`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/cbd4d67f04f7b1ccc4f9d4fbe5c8e3c754e9a3a5))
+
 ## 3.0.12 - 2026-12-28
 
 ### Fixes
