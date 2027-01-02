@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.0.4 are described by their release commits.
 
+## 3.0.14 - 2027-01-02
+
+### Features
+
+- Require vpndetection 4.8.0 for block conditions and crawler checks ([`d66e789`](https://github.com/vpndetection-io/sdk-erlang-cowboy/commit/d66e789a7958b575e9e2017bb2c6529d1b9dd7c1))
+
 ## 3.0.13 - 2026-12-29
 
 ### Fixes
